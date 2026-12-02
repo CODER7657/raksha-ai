@@ -53,7 +53,10 @@ days was not enough: every ping passed, and the project was still paused on
 (`.github/workflows/supabase-keep-alive.yml`) now reads `scam_patterns` and
 `community_reports` once a day. Actions minutes are free because the repository is public.
 If a scheduled ping fails, the workflow opens a "Supabase keep-alive is failing"
-issue, comments on it each day the ping keeps failing, and closes it on the first green run. It
+issue, comments on it each day the ping keeps failing, and closes it on the first green run.
+GitHub turns off scheduled workflows after 60 days with no repository
+activity, and then no issue opens either. After a quiet stretch, check that the
+workflow isn't marked disabled under **Actions**. It
 needs two repository secrets: GitHub → **Settings → Secrets and variables →
 Actions**.
 

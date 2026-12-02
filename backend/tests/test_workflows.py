@@ -127,9 +127,9 @@ def test_frontend_ci_runs_the_unit_tests(frontend_ci):
 
 
 def test_keep_alive_stays_off_the_actions_quota():
-    """Private repo: 2,000 free Actions minutes a month, each run billed as a
-    full minute. The backend is a serverless function and does not sleep, so
-    the health check is manual; a schedule would spend minutes for nothing."""
+    """The backend is a serverless function and does not sleep, so the health
+    check is manual; a schedule would add runs that prove nothing (and bill
+    minutes if the repository goes private again)."""
     workflow = _load("keep-alive.yml")
     assert "schedule" not in (workflow["on"] or {})
 
@@ -355,12 +355,15 @@ def test_supabase_ping_names_a_missing_secret(supabase_keep_alive, tmp_path, mis
 _FAKE_GH = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$GH_LOG"
 if [ "$1 $2" = "issue list" ]; then
+  [ -n "$FAKE_LIST_FAILS" ] && { echo "HTTP 502" >&2; exit 1; }
   printf '%s' "$FAKE_OPEN_ISSUE"
 fi
 """
 
 
-def _run_report(workflow: dict, ping_result: str, open_issue: str, tmp_path) -> tuple[subprocess.CompletedProcess, list[str]]:
+def _run_report(
+    workflow: dict, ping_result: str, open_issue: str, tmp_path, *, list_fails: bool = False
+) -> tuple[subprocess.CompletedProcess, list[str]]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
@@ -382,6 +385,7 @@ def _run_report(workflow: dict, ping_result: str, open_issue: str, tmp_path) -> 
         **os.environ,
         "GH_LOG": log.as_posix(),
         "FAKE_OPEN_ISSUE": open_issue,
+        "FAKE_LIST_FAILS": "1" if list_fails else "",
         "PING_RESULT": ping_result,
         "RUN_URL": "https://github.example/run/1",
         "GH_TOKEN": "test-token",
@@ -477,3 +481,23 @@ def test_backend_deploy_is_health_checked_after_deploying(backend_deploy):
 
 def test_backend_deploy_has_read_only_token_permissions(backend_deploy):
     assert backend_deploy["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+def test_supabase_report_tolerates_an_api_error_on_a_healthy_day(supabase_keep_alive, tmp_path):
+    """A GitHub API blip must not turn a green database check red."""
+    result, calls = _run_report(supabase_keep_alive, "success", "", tmp_path, list_fails=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::warning::Could not list issues" in result.stdout
+    assert [c for c in calls if not c.startswith("issue list")] == []
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+def test_supabase_report_fails_loudly_when_it_cannot_record_an_outage(supabase_keep_alive, tmp_path):
+    """Never open a duplicate on a blind lookup, and never go quiet about an outage."""
+    result, calls = _run_report(supabase_keep_alive, "failure", "", tmp_path, list_fails=True)
+
+    assert result.returncode == 1
+    assert "::error::Could not list issues" in result.stdout
+    assert not any(c.startswith("issue create") for c in calls)
