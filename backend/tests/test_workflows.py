@@ -127,9 +127,9 @@ def test_frontend_ci_runs_the_unit_tests(frontend_ci):
 
 
 def test_keep_alive_stays_off_the_actions_quota():
-    """Private repo: 2,000 free Actions minutes a month, each run billed as a
-    full minute. The backend is a serverless function and does not sleep, so
-    the health check is manual; a schedule would spend minutes for nothing."""
+    """The backend is a serverless function and does not sleep, so the health
+    check is manual; a schedule would add runs that prove nothing (and bill
+    minutes if the repository goes private again)."""
     workflow = _load("keep-alive.yml")
     assert "schedule" not in (workflow["on"] or {})
 
@@ -169,17 +169,35 @@ def _cron_day_step(cron: str) -> int:
     return 1 if day == "*" else int(day.removeprefix("*/"))
 
 
-def test_supabase_ping_runs_well_inside_the_7_day_pause(supabase_keep_alive):
+def test_supabase_ping_runs_daily(supabase_keep_alive):
+    """Every 3 days passed each run and the project was paused anyway
+    (2026-11-16), for not seeing "sufficient activity". Daily is the floor."""
     (entry,) = supabase_keep_alive["on"]["schedule"]
-    step = _cron_day_step(entry["cron"])
-    # Two dropped runs in a row must still land before day 7.
-    assert 3 * step < 7 + 3, f"every {step} days leaves no room for missed runs"
-    assert step <= 3
+    assert _cron_day_step(entry["cron"]) == 1, "the 3-day schedule is the one that let the project pause"
     assert "workflow_dispatch" in supabase_keep_alive["on"]
 
 
 def test_supabase_ping_needs_no_token_permissions(supabase_keep_alive):
     assert supabase_keep_alive["permissions"] == {}
+    assert "permissions" not in supabase_keep_alive["jobs"]["ping"]
+
+
+def test_supabase_report_may_only_touch_issues(supabase_keep_alive):
+    assert supabase_keep_alive["jobs"]["report"]["permissions"] == {"issues": "write"}
+
+
+def test_supabase_report_runs_after_every_scheduled_ping(supabase_keep_alive):
+    report = supabase_keep_alive["jobs"]["report"]
+    assert report["needs"] == "ping"
+    # always(): a plain `if` is skipped when ping fails, which is the one case
+    # that matters. Scheduled only: a manual run has someone watching it.
+    assert report["if"] == "always() && github.event_name == 'schedule'"
+
+
+def test_supabase_report_matches_the_issue_title_exactly(supabase_keep_alive):
+    """gh's --search is fuzzy; an unrelated open issue must not get the comment."""
+    run = _step(supabase_keep_alive, "report", "Open, update or close the outage issue")["run"]
+    assert 'select(.title == \\"$title\\")' in run
 
 
 def test_supabase_ping_reads_credentials_from_secrets(supabase_keep_alive):
@@ -214,11 +232,14 @@ SHELL = BASH and shutil.which("curl")
 class _FakeSupabase(http.server.BaseHTTPRequestHandler):
     status = 200
     body = b'[{"id":1}]'
+    # Per-table status overrides, keyed by table name.
+    statuses: ClassVar[dict] = {}
     seen: ClassVar[list] = []
 
     def do_GET(self):
         type(self).seen.append((self.path, self.headers.get("apikey"), self.headers.get("Authorization")))
-        self.send_response(self.status)
+        table = self.path.removeprefix("/rest/v1/").split("?")[0]
+        self.send_response(type(self).statuses.get(table, self.status))
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(self.body)
@@ -230,6 +251,7 @@ class _FakeSupabase(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def fake_supabase():
     _FakeSupabase.seen = []
+    _FakeSupabase.statuses = {}
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeSupabase)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -257,13 +279,31 @@ def test_supabase_ping_passes_against_a_live_project(supabase_keep_alive, fake_s
     result = _run_ping(supabase_keep_alive, {"SUPABASE_URL": url, "SUPABASE_ANON_KEY": "anon-test"}, tmp_path)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "HTTP 200" in result.stdout
+    assert "scam_patterns -> HTTP 200" in result.stdout
+    assert "community_reports -> HTTP 200" in result.stdout
     assert "::warning::" not in result.stdout
-    path, apikey, auth = _FakeSupabase.seen[0]
-    assert path == "/rest/v1/scam_patterns?select=id&limit=1", "trailing slash on the URL must not double up"
-    assert apikey == "anon-test"
-    assert auth is None, "publishable keys are not JWTs and break as a Bearer token"
+    # Both anon-readable tables, so each run is more than one tiny read.
+    assert [path for path, _, _ in _FakeSupabase.seen] == [
+        "/rest/v1/scam_patterns?select=id&limit=1",
+        "/rest/v1/community_reports?select=id&limit=1",
+    ], "trailing slash on the URL must not double up"
+    for _path, apikey, auth in _FakeSupabase.seen:
+        assert apikey == "anon-test"
+        assert auth is None, "publishable keys are not JWTs and break as a Bearer token"
     assert "anon-test" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not SHELL, reason="needs bash and curl, as on the Actions runner")
+def test_supabase_ping_fails_when_any_table_fails(supabase_keep_alive, fake_supabase, tmp_path):
+    _FakeSupabase.status, _FakeSupabase.body = 200, b'[{"id":1}]'
+    _FakeSupabase.statuses = {"community_reports": 500}
+    url = f"http://127.0.0.1:{fake_supabase.server_port}"
+    result = _run_ping(supabase_keep_alive, {"SUPABASE_URL": url, "SUPABASE_ANON_KEY": "k"}, tmp_path)
+
+    assert result.returncode == 1
+    assert "scam_patterns -> HTTP 200" in result.stdout
+    assert "community_reports -> HTTP 500" in result.stdout
+    assert "Supabase answered 500" in result.stdout
 
 
 @pytest.mark.skipif(not SHELL, reason="needs bash and curl, as on the Actions runner")
@@ -294,6 +334,7 @@ def test_supabase_ping_fails_when_the_host_is_gone(supabase_keep_alive, tmp_path
     result = _run_ping(supabase_keep_alive, env, tmp_path)
 
     assert result.returncode == 1
+    assert "scam_patterns -> HTTP 000" in result.stdout, "curl's own 000 must not be doubled to 000000"
     assert "Supabase answered 000" in result.stdout
 
 
@@ -305,6 +346,96 @@ def test_supabase_ping_names_a_missing_secret(supabase_keep_alive, tmp_path, mis
 
     assert result.returncode == 1
     assert f"Missing repository secrets: {missing}" in result.stdout
+
+
+# The report step runs against a fake `gh` on PATH that records its arguments
+# and answers `issue list` with whatever issue number the test sets, so the
+# step's branching is exercised without touching GitHub.
+
+_FAKE_GH = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$GH_LOG"
+if [ "$1 $2" = "issue list" ]; then
+  [ -n "$FAKE_LIST_FAILS" ] && { echo "HTTP 502" >&2; exit 1; }
+  printf '%s' "$FAKE_OPEN_ISSUE"
+fi
+"""
+
+
+def _run_report(
+    workflow: dict, ping_result: str, open_issue: str, tmp_path, *, list_fails: bool = False
+) -> tuple[subprocess.CompletedProcess, list[str]]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(_FAKE_GH, encoding="utf-8", newline="\n")
+    gh.chmod(0o755)
+    log = tmp_path / "gh.log"
+    log.touch()
+
+    script = _step(workflow, "report", "Open, update or close the outage issue")["run"]
+    path = tmp_path / "report.sh"
+    path.write_text(script, encoding="utf-8", newline="\n")
+    # Git's bash on Windows wants a POSIX PATH entry; bin_dir goes first so
+    # the fake shadows any real gh.
+    bash_bin = subprocess.run(
+        [BASH, "-c", f"cygpath -u '{bin_dir}' 2>/dev/null || echo '{bin_dir.as_posix()}'"],
+        capture_output=True, text=True, timeout=10, check=True,
+    ).stdout.strip()
+    env = {
+        **os.environ,
+        "GH_LOG": log.as_posix(),
+        "FAKE_OPEN_ISSUE": open_issue,
+        "FAKE_LIST_FAILS": "1" if list_fails else "",
+        "PING_RESULT": ping_result,
+        "RUN_URL": "https://github.example/run/1",
+        "GH_TOKEN": "test-token",
+    }
+    result = subprocess.run(
+        [BASH, "-e", "-c", f'export PATH="{bash_bin}:$PATH"; . "{path.as_posix()}"'],
+        env=env, capture_output=True, text=True, timeout=30, check=False,
+    )
+    return result, log.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+def test_supabase_report_opens_an_issue_on_the_first_failure(supabase_keep_alive, tmp_path):
+    result, calls = _run_report(supabase_keep_alive, "failure", "", tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls[0].startswith("issue list --state open")
+    assert calls[1].startswith("issue create --title Supabase keep-alive is failing")
+    # The body spans lines, so the rest of the log is that one call's body.
+    body = "\n".join(calls[1:])
+    assert "https://github.example/run/1" in body
+    assert "Could not resolve host" in body, "the body must name the paused-project symptom"
+    assert not any(c.startswith(("issue comment", "issue close")) for c in calls)
+    assert "Opened an issue" in result.stdout
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+def test_supabase_report_comments_instead_of_opening_a_duplicate(supabase_keep_alive, tmp_path):
+    result, calls = _run_report(supabase_keep_alive, "failure", "42", tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls[1:] == ["issue comment 42 --body Still failing: https://github.example/run/1"]
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+def test_supabase_report_closes_the_issue_when_the_ping_recovers(supabase_keep_alive, tmp_path):
+    result, calls = _run_report(supabase_keep_alive, "success", "42", tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls[1:] == ["issue close 42 --comment Supabase answered again: https://github.example/run/1"]
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+@pytest.mark.parametrize(("ping_result", "open_issue"), [("success", ""), ("cancelled", ""), ("cancelled", "42")])
+def test_supabase_report_stays_quiet_otherwise(supabase_keep_alive, tmp_path, ping_result, open_issue):
+    """A healthy day writes nothing; a cancelled run says nothing about health."""
+    result, calls = _run_report(supabase_keep_alive, ping_result, open_issue, tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [c for c in calls if not c.startswith("issue list")] == []
 
 
 # ---------- backend deploy (Vercel) ----------
@@ -350,3 +481,23 @@ def test_backend_deploy_is_health_checked_after_deploying(backend_deploy):
 
 def test_backend_deploy_has_read_only_token_permissions(backend_deploy):
     assert backend_deploy["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+def test_supabase_report_tolerates_an_api_error_on_a_healthy_day(supabase_keep_alive, tmp_path):
+    """A GitHub API blip must not turn a green database check red."""
+    result, calls = _run_report(supabase_keep_alive, "success", "", tmp_path, list_fails=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::warning::Could not list issues" in result.stdout
+    assert [c for c in calls if not c.startswith("issue list")] == []
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash, as on the Actions runner")
+def test_supabase_report_fails_loudly_when_it_cannot_record_an_outage(supabase_keep_alive, tmp_path):
+    """Never open a duplicate on a blind lookup, and never go quiet about an outage."""
+    result, calls = _run_report(supabase_keep_alive, "failure", "", tmp_path, list_fails=True)
+
+    assert result.returncode == 1
+    assert "::error::Could not list issues" in result.stdout
+    assert not any(c.startswith("issue create") for c in calls)

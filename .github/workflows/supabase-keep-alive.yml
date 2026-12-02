@@ -1,22 +1,33 @@
 name: Keep Supabase active
 
-# Supabase pauses a free-tier project after 7 days without activity, and a
-# paused project takes the whole app down: sign-in, scan history and RAG
-# retrieval all live there. That is how zqutlhwixrbanrokwjtl went dark - the
-# host stopped resolving and nobody noticed until the site was checked.
+# Supabase pauses a free-tier project it judges inactive, and a paused project
+# takes the whole app down: sign-in, scan history and RAG retrieval all live
+# there. Its host stops resolving, so every request fails at DNS.
 #
-# This makes one real database request every 3 days: a one-row read of
-# scam_patterns, which RLS lets anyone read (0001_init.sql). A request to the
-# REST API reaches Postgres, which is what counts as activity; a request that
-# never touches the database might not.
+# WHAT WENT WRONG BEFORE. This workflow used to read one row of scam_patterns
+# every 3 days. Every run passed up to 2026-11-13, and Supabase still paused the
+# project on 2026-11-16. Its warning email (2026-11-15) said the project had not
+# seen "sufficient activity" for 7 days, so one tiny read every 3 days did not
+# count as enough. Supabase does not publish the threshold. The fix is
+# the lever we control: run daily, and read from more than one table each time.
+# The runs then failed for 16 days before anyone looked, which is what the
+# `report` job below is for.
 #
-# WHY EVERY 3 DAYS. The limit is 7. Two missed runs in a row (GitHub delays
-# or drops scheduled runs under load) still leave a day in hand. `*/3` on the
-# day-of-month restarts each month, which only ever shortens the gap.
+# WHAT A RUN DOES. Real database reads through the REST API (PostgREST runs
+# them in Postgres), on the two tables RLS lets anyone read (0001_init.sql):
+# scam_patterns and community_reports. Read-only, with the public anon key.
 #
-# COST. ~10 runs a month at one billed minute each, against the 2,000 a
-# private repo gets. (keep-alive.yml once tried the same for Render's 15-minute
-# sleep, where it was unaffordable; the backend no longer sleeps.)
+# WHY DAILY. Daily runs make Supabase see steady activity, and if GitHub
+# delays or drops a scheduled run under load, six more still land before day 7.
+#
+# ONE THING THIS CANNOT CATCH. GitHub disables scheduled workflows in a public
+# repository after 60 days with no repository activity. Then neither job runs,
+# so no issue opens either. If master goes quiet for two months, check
+# Actions → Keep Supabase active and press "Enable workflow" if GitHub shows it.
+#
+# COST. Nothing. The repository is public, and Actions minutes are free for
+# public repositories. If it ever goes private again, this is ~60 billed
+# minutes a month (two jobs a day) against the 2,000 included.
 #
 # SECRETS. SUPABASE_URL and SUPABASE_ANON_KEY. The anon key is public by design
 # (it ships in the frontend bundle), but it is kept as a secret so it is masked
@@ -25,7 +36,7 @@ name: Keep Supabase active
 
 on:
   schedule:
-    - cron: '15 4 */3 * *'
+    - cron: '15 4 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -58,18 +69,82 @@ jobs:
           #
           # A paused or deleted project fails here as a DNS or HTTP error, so
           # the run goes red the day it happens rather than when a user finds it.
-          code=$(curl -sS -o "$RUNNER_TEMP/body.json" -w '%{http_code}' --max-time 60 \
-            --retry 3 --retry-delay 10 --retry-all-errors \
-            -H "apikey: $SUPABASE_ANON_KEY" \
-            "${SUPABASE_URL%/}/rest/v1/scam_patterns?select=id&limit=1") || code=000
-          echo "scam_patterns -> HTTP $code"
-          if [ "$code" != "200" ]; then
-            echo "::error::Supabase answered $code. If the project is paused, restore it from the dashboard (docs/DEPLOY-CHECKLIST.md §1)."
-            exit 1
-          fi
+          query() {
+            curl -sS -o "$RUNNER_TEMP/$1.json" -w '%{http_code}' --max-time 60 \
+              --retry 3 --retry-delay 10 --retry-all-errors \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              "${SUPABASE_URL%/}/rest/v1/$1?select=id&limit=1"
+          }
+
+          for table in scam_patterns community_reports; do
+            # `|| code=000` keeps `bash -e` from exiting on a curl error before
+            # the message below can say what happened.
+            code=$(query "$table") || code=000
+            echo "$table -> HTTP $code"
+            if [ "$code" != "200" ]; then
+              echo "::error::Supabase answered $code. If the project is paused, restore it from the dashboard (docs/DEPLOY-CHECKLIST.md §1)."
+              exit 1
+            fi
+          done
 
           # Activity is recorded either way, but an empty table means the RAG
           # seed never ran on this project, and every scan is ungrounded.
-          if [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/body.json")" = "[]" ]; then
+          if [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/scam_patterns.json")" = "[]" ]; then
             echo "::warning::scam_patterns is empty - run backend/scripts/seed_scam_patterns.py against this project."
           fi
+
+  # A red scheduled run only emails whoever last edited the cron, and that
+  # email went unread for 16 days. An open issue is harder to miss: it is
+  # opened on the first failure, commented on each repeat, and closed by the
+  # first green run. Manual runs are skipped, because whoever ran it is
+  # already watching.
+  report:
+    needs: ping
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the outage issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PING_RESULT: ${{ needs.ping.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Supabase keep-alive is failing"
+          # --search is fuzzy, so the exact title is matched in jq.
+          # A transient API error here must not turn a healthy day red, so it
+          # only fails the job when there is an outage to report.
+          list_failed=""
+          number=$(gh issue list --state open --search "in:title $title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty") || list_failed=1
+
+          case "$PING_RESULT" in
+            failure)
+              if [ -n "$list_failed" ]; then
+                echo "::error::Could not list issues, so the outage issue was not opened or updated."
+                exit 1
+              elif [ -n "$number" ]; then
+                gh issue comment "$number" --body "Still failing: $RUN_URL"
+                echo "Commented on #$number"
+              else
+                gh issue create --title "$title" --body "The scheduled Supabase ping failed: $RUN_URL
+
+          If the log says \`Could not resolve host\`, the project is paused. Resume it from the Supabase dashboard (docs/DEPLOY-CHECKLIST.md §1), then run **Actions → Keep Supabase active → Run workflow**. The next green scheduled run closes this issue."
+                echo "Opened an issue"
+              fi
+              ;;
+            success)
+              if [ -n "$list_failed" ]; then
+                echo "::warning::Could not list issues; an open outage issue stays open until the next run."
+              elif [ -n "$number" ]; then
+                gh issue close "$number" --comment "Supabase answered again: $RUN_URL"
+                echo "Closed #$number"
+              fi
+              ;;
+            *)
+              echo "ping was $PING_RESULT; nothing to report"
+              ;;
+          esac

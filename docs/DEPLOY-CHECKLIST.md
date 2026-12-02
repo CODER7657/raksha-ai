@@ -46,11 +46,19 @@ Scan history doesn't come back with a new project. That is expected.
 
 ### Stop it pausing again
 
-Supabase pauses a free project after 7 days with no activity. The
-**Keep Supabase active** workflow (`.github/workflows/supabase-keep-alive.yml`)
-reads one row of `scam_patterns` every 3 days, which costs about 10 Actions
-minutes a month. It needs two repository secrets: GitHub → **Settings →
-Secrets and variables → Actions**.
+Supabase pauses a free project when it hasn't seen "sufficient activity" for
+7 days, and it doesn't publish what counts as sufficient. One row read every 3
+days was not enough: every ping passed, and the project was still paused on
+2026-11-16. The **Keep Supabase active** workflow
+(`.github/workflows/supabase-keep-alive.yml`) now reads `scam_patterns` and
+`community_reports` once a day. Actions minutes are free because the repository is public.
+If a scheduled ping fails, the workflow opens a "Supabase keep-alive is failing"
+issue, comments on it each day the ping keeps failing, and closes it on the first green run.
+GitHub turns off scheduled workflows after 60 days with no repository
+activity, and then no issue opens either. After a quiet stretch, check that the
+workflow isn't marked disabled under **Actions**. It
+needs two repository secrets: GitHub → **Settings → Secrets and variables →
+Actions**.
 
 | Secret | Value |
 |---|---|
@@ -58,7 +66,7 @@ Secrets and variables → Actions**.
 | `SUPABASE_ANON_KEY` | Project Settings → API Keys: the **publishable** key (`sb_publishable_…`), or the legacy **anon** key under *Legacy API keys*. The same value Vercel uses. Never the secret or `service_role` key |
 
 Then use **Actions → Keep Supabase active → Run workflow** once. A green run
-shows `scam_patterns -> HTTP 200`. A red run names the problem: a missing
+shows `scam_patterns -> HTTP 200` and `community_reports -> HTTP 200`. A red run names the problem: a missing
 secret, a paused project, or a bad key. A yellow warning means the RAG seed
 hasn't been run on this project.
 
