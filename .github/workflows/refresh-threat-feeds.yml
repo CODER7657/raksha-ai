@@ -71,6 +71,9 @@ concurrency:
 # contents: write pushes the bot branch; pull-requests: write opens the PR.
 # Neither can touch master: it is protected and needs a reviewed PR.
 permissions:
+  # actions: write only to dispatch Backend CI on the bot branch (see the
+  # last step); it cannot edit workflows or secrets.
+  actions: write
   contents: write
   pull-requests: write
 
@@ -143,10 +146,15 @@ jobs:
           existing=$(gh pr list --head "$BOT_BRANCH" --base master --state open --json number --jq '.[0].number')
           if [ -n "$existing" ]; then
             echo "Updated open PR #$existing."
-            exit 0
-          fi
-
-          if ! gh pr create --base master --head "$BOT_BRANCH"                 --title "Refresh threat feed hash lists"                 --body-file "$RUNNER_TEMP/commit-message.txt"; then
+          elif ! gh pr create --base master --head "$BOT_BRANCH"                 --title "Refresh threat feed hash lists"                 --body-file "$RUNNER_TEMP/commit-message.txt"; then
             echo "::error::Pushed $BOT_BRANCH but could not open a PR (gh's error is above). If it says GitHub Actions is not permitted to create pull requests, enable Settings → Actions → General → 'Allow GitHub Actions to create and approve pull requests', or open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/master...$BOT_BRANCH"
             exit 1
           fi
+
+          # A push or PR made with github.token starts no pull_request run that
+          # actually executes: GitHub holds it as "action_required", so Backend
+          # CI never ran on this PR (27 Nov to 1 Dec, PR #167). A dispatch made
+          # with the same token does run, on the bot branch's head commit, so
+          # its result shows on the PR.
+          gh workflow run backend-ci.yml --ref "$BOT_BRANCH"
+          echo "Dispatched Backend CI on $BOT_BRANCH."

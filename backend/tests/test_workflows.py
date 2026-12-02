@@ -81,7 +81,18 @@ def test_feeds_skip_the_pr_when_nothing_changed(feeds):
 
 
 def test_feeds_have_exactly_the_permissions_they_need(feeds):
-    assert feeds["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert feeds["permissions"] == {"actions": "write", "contents": "write", "pull-requests": "write"}
+
+
+def test_feeds_run_backend_ci_on_the_bot_branch(feeds):
+    """A PR opened with github.token gets its pull_request runs held as
+    "action_required", so CI never ran on the feed PR. A dispatch does run."""
+    run = _step(feeds, "refresh", "Open or update the feed refresh PR")["run"]
+    assert 'gh workflow run backend-ci.yml --ref "$BOT_BRANCH"' in run
+    # Both an updated PR and a new one must reach the dispatch.
+    before_dispatch = run[: run.index("gh workflow run")]
+    assert "exit 0" not in before_dispatch.split('git diff --quiet -- data/feeds/', 1)[1].split("fi", 1)[1]
+    assert "workflow_dispatch" in _load("backend-ci.yml")["on"]
 
 
 def test_feeds_read_the_urlhaus_key_from_secrets_only(feeds):
