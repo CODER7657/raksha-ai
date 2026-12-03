@@ -35,6 +35,11 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 _REQUIRED_CLAIMS = {"require": ["exp", "aud", "sub"]}
 
+# Supabase mints the token on its clock and we check it on ours. PyJWT refuses
+# an `iat` even one second in the future, so without slack a fresh token can
+# be a 401 straight after sign-in. The same slack applies to `exp` and `nbf`.
+_CLOCK_SKEW_SECONDS = 30
+
 
 def _decode(token: str) -> dict:
     unverified_header = jwt.get_unverified_header(token)
@@ -56,6 +61,7 @@ def _decode(token: str) -> dict:
             algorithms=[jwk_alg],
             audience="authenticated",
             options=_REQUIRED_CLAIMS,
+            leeway=_CLOCK_SKEW_SECONDS,
         )
 
     settings = get_settings()
@@ -72,6 +78,7 @@ def _decode(token: str) -> dict:
         algorithms=["HS256"],
         audience="authenticated",
         options=_REQUIRED_CLAIMS,
+        leeway=_CLOCK_SKEW_SECONDS,
     )
 
 

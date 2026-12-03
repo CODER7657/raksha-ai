@@ -99,6 +99,35 @@ def test_legacy_hs256_token_without_kid_returns_its_subject():
     assert _user(_token(SECRET, "HS256")) == USER
 
 
+CLOCK_SKEW_CASES = [
+    (EC_KEY, "ES256", "ec-1"),
+    (SECRET, "HS256", None),
+]
+
+
+@pytest.mark.parametrize(("key", "alg", "kid"), CLOCK_SKEW_CASES)
+def test_small_clock_skew_is_tolerated(key, alg, kid):
+    """Supabase's clock may run a few seconds ahead of ours (iat in our future),
+    or a token may expire while the request is in flight."""
+    now = int(time.time())
+    assert _user(_token(key, alg, kid, iat=now + 10)) == USER
+    assert _user(_token(key, alg, kid, iat=now - 600, exp=now - 10)) == USER
+
+
+@pytest.mark.parametrize(("key", "alg", "kid"), CLOCK_SKEW_CASES)
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"iat": int(time.time()) + 120},
+        {"nbf": int(time.time()) + 120},
+        {"exp": int(time.time()) - 45},
+    ],
+    ids=["iat-far-future", "nbf-far-future", "expired-past-leeway"],
+)
+def test_clock_skew_beyond_the_leeway_is_refused(key, alg, kid, claims):
+    _refused(_token(key, alg, kid, **claims))
+
+
 # --- tokens that must be refused --------------------------------------------
 
 
