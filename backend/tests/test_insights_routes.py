@@ -24,14 +24,14 @@ asserted against the route definitions instead, which is the part that is ours
 to get wrong.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from app.routes import insights
 from app.services import pattern_discovery
 
-NOW = datetime(2026, 8, 18, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 18, 12, 0, tzinfo=UTC)
 
 
 def _campaign_row(**overrides) -> dict:

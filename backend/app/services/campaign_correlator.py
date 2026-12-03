@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -83,10 +83,10 @@ def _parsed(value: object) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        stamped = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        stamped = datetime.fromisoformat(value)
     except ValueError:
         return None
-    return stamped if stamped.tzinfo else stamped.replace(tzinfo=timezone.utc)
+    return stamped if stamped.tzinfo else stamped.replace(tzinfo=UTC)
 
 
 def campaigns(reports: list[dict], *, now: datetime | None = None) -> list[Campaign]:
@@ -99,7 +99,7 @@ def campaigns(reports: list[dict], *, now: datetime | None = None) -> list[Campa
     written before 0014 have none, and assuming one would invent a velocity —
     which is the entire finding.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     found: list[Campaign] = []
 
     for row in reports or []:

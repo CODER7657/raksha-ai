@@ -34,7 +34,7 @@ peppered (#39, ARCHITECTURE §07) and this one does not need to be.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.supabase_client import get_supabase
@@ -55,10 +55,10 @@ def _fresh(created_at: str | None) -> bool:
     if not created_at:
         return False
     try:
-        stamped = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        stamped = datetime.fromisoformat(created_at)
     except ValueError:
         return False
-    return datetime.now(timezone.utc) - stamped <= MAX_AGE
+    return datetime.now(UTC) - stamped <= MAX_AGE
 
 
 def lookup(digest: str, language: str) -> dict[str, Any] | None:
