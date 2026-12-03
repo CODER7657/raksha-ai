@@ -16,16 +16,29 @@ metadata, looked up by `kid`), and the legacy path is only reachable when
 there's no `kid` at all, with a configured, non-empty secret required —
 otherwise we fail closed. This closes the classic JWT "algorithm
 confusion" attack (forge alg=HS256, sign with an empty/guessed secret).
+
+PyJWT, not python-jose: python-jose has an unpatched algorithm-confusion
+advisory (GHSA-3qf3-8w2g-rqmx) and accepted tokens with no `aud` claim even
+when an audience was required. PyJWT requires `aud`, `exp` and `sub` below.
 """
 
+import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+from jwt import InvalidTokenError, PyJWK, PyJWKError
 
 from app.core.config import get_settings
 from app.core.jwks import get_key_for_kid
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+_REQUIRED_CLAIMS = {"require": ["exp", "aud", "sub"]}
+
+# Supabase mints the token on its clock and we check it on ours. PyJWT refuses
+# an `iat` even one second in the future, so without slack a fresh token can
+# be a 401 straight after sign-in. The same slack applies to `exp` and `nbf`.
+_CLOCK_SKEW_SECONDS = 30
 
 
 def _decode(token: str) -> dict:
@@ -35,22 +48,37 @@ def _decode(token: str) -> dict:
     if kid:
         jwk = get_key_for_kid(kid)
         if jwk is None:
-            raise JWTError(f"No matching JWKS key for kid={kid}")
+            raise InvalidTokenError(f"No matching JWKS key for kid={kid}")
         # Algorithm comes from the matched JWK's own metadata, never from
         # the token's header — the token cannot pick its own verification algorithm.
         jwk_alg = jwk.get("alg")
         if jwk_alg not in {"ES256", "RS256"}:
-            raise JWTError(f"Unsupported or missing JWK algorithm: {jwk_alg}")
-        return jwt.decode(token, jwk, algorithms=[jwk_alg], audience="authenticated")
+            raise InvalidTokenError(f"Unsupported or missing JWK algorithm: {jwk_alg}")
+        key = PyJWK(jwk, algorithm=jwk_alg).key
+        return jwt.decode(
+            token,
+            key,
+            algorithms=[jwk_alg],
+            audience="authenticated",
+            options=_REQUIRED_CLAIMS,
+            leeway=_CLOCK_SKEW_SECONDS,
+        )
 
     settings = get_settings()
     if not settings.supabase_jwt_secret:
         # No kid (not a JWKS-signed token) and no legacy secret configured —
         # fail closed rather than verifying against an empty/absent key.
-        raise JWTError("No JWKS kid on token and no legacy JWT secret configured")
+        raise InvalidTokenError(
+            "No JWKS kid on token and no legacy JWT secret configured"
+        )
 
     return jwt.decode(
-        token, settings.supabase_jwt_secret, algorithms=["HS256"], audience="authenticated"
+        token,
+        settings.supabase_jwt_secret,
+        algorithms=["HS256"],
+        audience="authenticated",
+        options=_REQUIRED_CLAIMS,
+        leeway=_CLOCK_SKEW_SECONDS,
     )
 
 
@@ -65,7 +93,7 @@ def get_current_user(
 
     try:
         payload = _decode(credentials.credentials)
-    except JWTError:
+    except (InvalidTokenError, PyJWKError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
