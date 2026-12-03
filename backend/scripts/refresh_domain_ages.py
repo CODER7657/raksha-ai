@@ -75,7 +75,7 @@ def _parse_date(body: str) -> date | None:
     raw = match.group(1).strip()
 
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).date()
+        return datetime.fromisoformat(raw).date()
     except ValueError:
         pass
 
@@ -84,7 +84,7 @@ def _parse_date(body: str) -> date | None:
         try:
             # DTZ007 is not a risk here: the result is reduced to a date
             # immediately, so an absent time zone cannot shift anything.
-            return datetime.strptime(token, fmt).date()  # noqa: DTZ007
+            return datetime.strptime(token, fmt).date()
         except ValueError:
             continue
     return None

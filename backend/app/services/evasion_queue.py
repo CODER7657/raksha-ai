@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import json
 import pathlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.core.paths import TESTDATA
@@ -114,7 +114,7 @@ def resolve(
             # UTC rather than local: this queue is read by three people and a
             # CI job, and "closed on the 15th" should mean the same day to all
             # of them.
-            "at": on or datetime.now(timezone.utc).date().isoformat(),
+            "at": on or datetime.now(UTC).date().isoformat(),
             "how": how,
             "note": note,
             "corpus_id": corpus_id,

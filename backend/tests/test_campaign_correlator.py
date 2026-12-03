@@ -34,13 +34,13 @@ is a campaign — and it is the shape most Indian scam SMS actually takes, becau
 the same script is blasted verbatim.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from app.services import campaign_correlator
 
-NOW = datetime(2026, 8, 17, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 17, 12, 0, tzinfo=UTC)
 
 
 def _report(digest: str, count: int, hours: float, language: str = "en", first=None) -> dict:

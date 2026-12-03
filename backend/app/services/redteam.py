@@ -61,6 +61,7 @@ import json
 import pathlib
 import re
 from dataclasses import asdict, dataclass, field
+from datetime import UTC
 
 from app.core.paths import TESTDATA
 from app.services import llm, rag
@@ -491,7 +492,7 @@ def write_evasions(stats: LoopStats, path: pathlib.Path | None = None) -> int:
     shape and why it is worth agreeing before building on it.
     """
 
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.services import evasion_queue
 
@@ -505,7 +506,7 @@ def write_evasions(stats: LoopStats, path: pathlib.Path | None = None) -> int:
     if not fresh:
         return 0
 
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = datetime.now(UTC).date().isoformat()
     for evasion in fresh:
         record = asdict(evasion)
         record.update(

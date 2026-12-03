@@ -6,7 +6,7 @@ and completely distinguishable *to an auditor*, and that the one verdict which
 must never be reused never is.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -70,7 +70,7 @@ def row(**overrides):
         "recommended_action": "Do not share it.",
         "provider": "groq",
         "model": llm.GROQ_MODEL,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
     return {**base, **overrides}
 
@@ -156,13 +156,13 @@ def test_a_hit_counter_failure_does_not_lose_the_hit(monkeypatch, supabase):
 
 
 def test_a_stale_verdict_is_not_served(supabase):
-    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    old = (datetime.now(UTC) - timedelta(days=8)).isoformat()
     supabase(FakeSupabase(rows=[row(created_at=old)]))
     assert verdict_cache.lookup("abc", "en") is None
 
 
 def test_a_verdict_inside_the_window_is_served(supabase):
-    recent = (datetime.now(timezone.utc) - timedelta(days=6)).isoformat()
+    recent = (datetime.now(UTC) - timedelta(days=6)).isoformat()
     supabase(FakeSupabase(rows=[row(created_at=recent)]))
     assert verdict_cache.lookup("abc", "en") is not None
 

@@ -5,11 +5,11 @@
 pytest==9.2.0
 # Pinned so lint changes only when someone bumps this line. New rules from a
 # newer release are adopted in their own PR, not on whichever day CI resolves it.
-ruff==0.16.4
+ruff==0.17.6
 # Parses .github/workflows in tests/test_workflows.py. Already present through
 # uvicorn[standard]; pinned here so the tests do not depend on that extra.
-PyYAML==6.0.2
+PyYAML==6.0.4
 # Contract fuzzing (tests/test_contract_fuzz.py): generates requests from the
 # app's OpenAPI schema. Hypothesis pinned too, so a run is reproducible.
-schemathesis==4.33.1
-hypothesis==6.170.15
+schemathesis==4.34.4
+hypothesis==6.170.24
