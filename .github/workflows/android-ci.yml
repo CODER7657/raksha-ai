@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The wrapper JAR is a binary that executes on every developer machine and
       # every run of this workflow, and `.gitattributes` marks *.jar binary - so
@@ -70,10 +70,10 @@ jobs:
       # published Gradle 9.7.0 wrapper checksum). This step is what stops that
       # from being a one-time favour nobody repeats at the next version bump.
       - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v4
+        uses: gradle/actions/wrapper-validation@v6
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -81,7 +81,7 @@ jobs:
       # Handles the Gradle distribution and dependency cache. Writes the cache
       # only from master, so a PR cannot poison what other branches read.
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       # No `|| true` anywhere in this file. The backend job had `pytest -q ||
       # echo "No tests yet"`, which reported green while 47 tests failed to
@@ -146,7 +146,7 @@ jobs:
       # A bare "task failed" with no report would leave them with nothing.
       - name: Upload app test report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-unit-test-report
           path: android/app/build/reports/tests/testDebugUnitTest/
@@ -154,14 +154,14 @@ jobs:
 
       - name: Upload rule test report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kotlin-rule-test-report
           path: android/core/rules/build/reports/tests/test/
           retention-days: 7
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: raksha-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
