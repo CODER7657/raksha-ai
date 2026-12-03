@@ -10,20 +10,20 @@
 # AGP 9 also requires Gradle 9, so agp/gradle/compileSdk move together.
 
 [versions]
-agp = "9.3.1"
-kotlin = "2.4.10"
+agp = "9.5.3"
+kotlin = "2.4.21"
 coreKtx = "1.19.0"
 activityCompose = "1.13.0"
 composeBom = "2026.08.00"
 # Test-only. Used by :core:rules to read the shared corpus; the production
 # source set of that module has no dependencies at all, deliberately.
-kotlinxSerializationJson = "1.11.0"
+kotlinxSerializationJson = "1.13.0"
 junit4 = "4.13.2"
 # ViewModel + navigation for the multi-screen app (#116 §3). Both stable
 # releases; the newest tags on these artifacts are alpha/rc and a security
 # app has no reason to be on either.
 lifecycle = "2.11.0"
-navigationCompose = "2.9.8"
+navigationCompose = "2.10.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
