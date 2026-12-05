@@ -558,3 +558,8 @@ def test_leak_guard_selftest_gets_no_secrets():
     selftest = _load("leak-guard-selftest.yml")
     assert "pull_request_target" not in selftest["on"]
     assert "secrets." not in (WORKFLOWS / "leak-guard-selftest.yml").read_text(encoding="utf-8")
+
+
+def test_leak_guard_never_cancels_a_master_push_check(leak_guard):
+    """Each push checks only its own range; a cancelled one leaves commits unchecked."""
+    assert leak_guard["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request_target' }}"
