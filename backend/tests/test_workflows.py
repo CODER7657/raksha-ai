@@ -512,3 +512,54 @@ def test_supabase_report_fails_loudly_when_it_cannot_record_an_outage(supabase_k
     assert result.returncode == 1
     assert "::error::Could not list issues" in result.stdout
     assert not any(c.startswith("issue create") for c in calls)
+
+
+# ---------- leak-guard ----------
+# The denylist is a secret. These pin the three things that keep it unreadable from
+# a teammate's branch or PR: the trigger, the environment, and never running PR code.
+
+
+@pytest.fixture(scope="module")
+def leak_guard():
+    return _load("leak-guard.yml")
+
+
+def test_leak_guard_runs_on_pull_request_target_and_master_pushes_only(leak_guard):
+    """`pull_request` would run the PR's own copy of the workflow, which could print the secret."""
+    assert set(leak_guard["on"]) == {"pull_request_target", "push"}
+    assert leak_guard["on"]["pull_request_target"]["branches"] == ["master"]
+    assert leak_guard["on"]["push"]["branches"] == ["master"]
+
+
+def test_leak_guard_reads_the_secret_through_the_master_only_environment(leak_guard):
+    job = leak_guard["jobs"]["leak-guard"]
+    assert job["environment"] == "leak-guard"
+    assert leak_guard["permissions"] == {"contents": "read"}
+    users = [s for s in job["steps"] if "LEAK_DENYLIST" in str(s.get("env", {}))]
+    assert [s.get("name") for s in users] == ["check the changes"]
+
+
+def test_leak_guard_never_executes_code_from_the_pull_request(leak_guard):
+    steps = leak_guard["jobs"]["leak-guard"]["steps"]
+    checkout = steps[0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"]["persist-credentials"] is False
+    assert all("uses" not in s for s in steps[1:]), "no actions after checking out PR code"
+    run = _step(leak_guard, "leak-guard", "check the changes")["run"]
+    commands = [ln.strip() for ln in run.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    assert commands == [
+        "set -euo pipefail",
+        'git show "origin/${DEFAULT_BRANCH}:.github/scripts/leak_guard.py" > "$RUNNER_TEMP/leak_guard.py"',
+        'python3 "$RUNNER_TEMP/leak_guard.py" "$BASE" "$HEAD" --allow-ref "origin/${DEFAULT_BRANCH}"',
+    ]
+
+
+def test_leak_guard_selftest_gets_no_secrets():
+    selftest = _load("leak-guard-selftest.yml")
+    assert "pull_request_target" not in selftest["on"]
+    assert "secrets." not in (WORKFLOWS / "leak-guard-selftest.yml").read_text(encoding="utf-8")
+
+
+def test_leak_guard_never_cancels_a_master_push_check(leak_guard):
+    """Each push checks only its own range; a cancelled one leaves commits unchecked."""
+    assert leak_guard["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request_target' }}"
