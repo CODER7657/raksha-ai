@@ -515,8 +515,8 @@ def test_supabase_report_fails_loudly_when_it_cannot_record_an_outage(supabase_k
 
 
 # ---------- leak-guard ----------
-# The denylist is a secret. These pin the three things that keep it unreadable from
-# a teammate's branch or PR: the trigger, the environment, and never running PR code.
+# The term list is a secret. These pin what keeps it unreadable from a teammate's
+# branch or PR: which triggers can see it, the environment, and never running PR code.
 
 
 @pytest.fixture(scope="module")
@@ -524,42 +524,71 @@ def leak_guard():
     return _load("leak-guard.yml")
 
 
-def test_leak_guard_runs_on_pull_request_target_and_master_pushes_only(leak_guard):
-    """`pull_request` would run the PR's own copy of the workflow, which could print the secret."""
-    assert set(leak_guard["on"]) == {"pull_request_target", "push"}
-    assert leak_guard["on"]["pull_request_target"]["branches"] == ["master"]
+@pytest.fixture(scope="module")
+def leak_guard_terms():
+    return _load("leak-guard-terms.yml")
+
+
+def test_no_workflow_uses_pull_request_target():
+    """Blocked by default on public repos since Dec 2026: the run never starts."""
+    for path in WORKFLOWS.glob("*.yml"):
+        assert "pull_request_target" not in _load(path.name)["on"], path.name
+
+
+def test_leak_guard_pr_job_has_no_secrets(leak_guard):
+    """A `pull_request` run uses the PR's own copy of this file, so it gets no secrets."""
+    assert set(leak_guard["on"]) == {"pull_request", "push"}
+    assert leak_guard["on"]["pull_request"]["branches"] == ["master"]
     assert leak_guard["on"]["push"]["branches"] == ["master"]
-
-
-def test_leak_guard_reads_the_secret_through_the_master_only_environment(leak_guard):
     job = leak_guard["jobs"]["leak-guard"]
+    assert job["if"] == "github.event_name == 'pull_request'"
+    assert "environment" not in job
+    assert "secrets." not in str(job)
+
+
+def test_leak_guard_main_push_reads_the_secret_through_the_environment(leak_guard):
+    job = leak_guard["jobs"]["leak-guard-main"]
+    assert job["if"] == "github.event_name == 'push'"
     assert job["environment"] == "leak-guard"
     assert leak_guard["permissions"] == {"contents": "read"}
-    users = [s for s in job["steps"] if "LEAK_DENYLIST" in str(s.get("env", {}))]
-    assert [s.get("name") for s in users] == ["check the changes"]
-
-
-def test_leak_guard_never_executes_code_from_the_pull_request(leak_guard):
-    steps = leak_guard["jobs"]["leak-guard"]["steps"]
-    checkout = steps[0]
-    assert checkout["uses"].startswith("actions/checkout@")
-    assert checkout["with"]["persist-credentials"] is False
-    assert all("uses" not in s for s in steps[1:]), "no actions after checking out PR code"
-    run = _step(leak_guard, "leak-guard", "check the changes")["run"]
-    commands = [ln.strip() for ln in run.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    assert commands == [
-        "set -euo pipefail",
-        'git show "origin/${DEFAULT_BRANCH}:.github/scripts/leak_guard.py" > "$RUNNER_TEMP/leak_guard.py"',
-        'python3 "$RUNNER_TEMP/leak_guard.py" "$BASE" "$HEAD" --allow-ref "origin/${DEFAULT_BRANCH}"',
-    ]
-
-
-def test_leak_guard_selftest_gets_no_secrets():
-    selftest = _load("leak-guard-selftest.yml")
-    assert "pull_request_target" not in selftest["on"]
-    assert "secrets." not in (WORKFLOWS / "leak-guard-selftest.yml").read_text(encoding="utf-8")
 
 
 def test_leak_guard_never_cancels_a_master_push_check(leak_guard):
     """Each push checks only its own range; a cancelled one leaves commits unchecked."""
-    assert leak_guard["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request_target' }}"
+    assert leak_guard["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def test_leak_guard_terms_runs_default_branch_code_only(leak_guard_terms):
+    """workflow_run always runs master's copy; the PR is fetched as data, never checked out."""
+    assert leak_guard_terms["on"] == {"workflow_run": {"workflows": ["leak-guard"], "types": ["completed"]}}
+    job = leak_guard_terms["jobs"]["terms"]
+    assert job["if"] == "github.event.workflow_run.event == 'pull_request'"
+    assert job["environment"] == "leak-guard"
+    checkout = [s for s in job["steps"] if "uses" in s]
+    assert len(checkout) == 1 and checkout[0]["uses"].startswith("actions/checkout@")
+    assert "ref" not in checkout[0]["with"], "checking out the PR would run its script"
+    assert checkout[0]["with"]["persist-credentials"] is False
+    run = _step(leak_guard_terms, "terms", "check the pull request")["run"]
+    assert 'git fetch --no-tags --quiet origin "$HEAD_SHA"' in run
+    assert "python3 .github/scripts/leak_guard.py" in run
+    assert "${{" not in run, "event data reaches the shell only through env"
+
+
+def test_leak_guard_terms_has_exactly_the_permissions_it_needs(leak_guard_terms):
+    assert leak_guard_terms["permissions"] == {
+        "contents": "read", "statuses": "write", "pull-requests": "read"}
+    users = [s.get("name") for s in leak_guard_terms["jobs"]["terms"]["steps"]
+             if "LEAK_DENYLIST" in str(s.get("env", {}))]
+    assert users == ["check the pull request"]
+
+
+def test_leak_guard_terms_always_reports_a_final_status(leak_guard_terms):
+    report = _step(leak_guard_terms, "terms", "report")
+    assert report["if"] == "always()"
+    assert "context=leak-guard-terms" in report["run"]
+
+
+def test_leak_guard_selftest_gets_no_secrets():
+    selftest = _load("leak-guard-selftest.yml")
+    assert "secrets." not in (WORKFLOWS / "leak-guard-selftest.yml").read_text(encoding="utf-8")
+    assert set(selftest["on"]) == {"pull_request", "push"}
