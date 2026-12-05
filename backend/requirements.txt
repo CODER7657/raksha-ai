@@ -7,7 +7,7 @@ supabase==2.34.1
 # PyJWT, not python-jose: jose has an unpatched algorithm-confusion advisory
 # (GHSA-3qf3-8w2g-rqmx). [crypto] brings cryptography for ES256/RS256.
 PyJWT[crypto]==2.15.1
-httpx==0.28.1
+httpx==0.29.0
 slowapi==0.1.10
 groq==1.7.0
 google-generativeai==0.8.6
