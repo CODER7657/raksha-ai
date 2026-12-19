@@ -11,10 +11,10 @@
 
 [versions]
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 coreKtx = "1.19.0"
 activityCompose = "1.13.0"
-composeBom = "2026.08.00"
+composeBom = "2026.12.00"
 # Test-only. Used by :core:rules to read the shared corpus; the production
 # source set of that module has no dependencies at all, deliberately.
 kotlinxSerializationJson = "1.13.0"
