@@ -264,7 +264,6 @@ duplicate them:
 | **#110 — the QA gate** | The definition of done. Nothing else on this list competes with it |
 | **Speakers for the other nine languages** | The only route is the pilot's cyber-cell partners, who have both the speakers and the real scam reports. A relationship rather than a task, and the one item nobody else can start |
 | **Re-run the LLM benchmark** | §00's precision figures were measured against 79 corpus rows and there are now 88. Stale numbers in the one table headed "verified" |
-| **The Node floor is documented but not enforced** | `START-HERE.md` §2 says 22.12.0 is the floor because `@supabase/supabase-js` needs `>=22.0.0`; `frontend-ci.yml` and `frontend-deploy.yml` both build on Node 20. It works because npm engine violations are warnings — so CI is not building what developers are told to run |
 | #83 | Server-side half of the Android trust chain — bundle signing, Play Integrity verified server-side. Still open, still not urgent while the device holds no `INTERNET` |
 | #77 | `test_key_pools.py` reads the developer's real `.env`. Small, and it fails for whoever has just configured their machine |
 
