@@ -10,9 +10,11 @@ plugins {
 
 android {
     namespace = "ai.raksha.app"
-    // 37 is a floor, not a preference: androidx.core 1.19.0 and Compose 1.12.0
-    // require dependents to compile against 37 or later.
-    compileSdk = 37
+    // 37.1 is a floor, not a preference: Compose 1.13 requires dependents to
+    // compile against 37.1 or later.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "ai.raksha.app"
