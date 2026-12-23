@@ -202,15 +202,16 @@ _NEGATED_INDIC = (
 
 _NEGATED = rf"(?:{_NEGATED_LATIN}|{_NEGATED_INDIC})"
 
-#: Bounded, and stopping at sentence punctuation, so the two halves have to be
-#: in the same breath. Same shape and same reason as `_GAP` in `rule_engine.py`:
+#: Bounded by distance, sentence punctuation and semicolons, so both halves
+#: stay in one clause. Same shape and same reason as `_GAP` in `rule_engine.py`:
 #: an unbounded gap matches "share" in one sentence with "OTP" three sentences
 #: later, which is how a guard starts rejecting ordinary prose.
 #:
 #: Any character rather than `\W`. The first version used non-word, which cannot
 #: cross "your" — so *"please share your OTP"*, the single most likely phrasing
 #: of the attack, went straight through.
-_GAP = r"[^.!?\n]{0,30}?"
+_CLAUSE_BOUNDARIES = ".!?;\n"
+_GAP = rf"[^{_CLAUSE_BOUNDARIES}]{{0,30}}?"
 
 _ASKS_FOR_CREDENTIAL = re.compile(
     rf"(?:{_REQUEST}){_GAP}(?:{_CREDENTIAL})"
@@ -273,27 +274,25 @@ def asks_for_a_credential(text: str) -> bool:
     cleaned = _ZERO_WIDTH.sub("", text)
 
     for match in _ASKS_FOR_CREDENTIAL.finditer(cleaned):
-        # Negation is checked per match and within the sentence, not across the
+        # Negation is checked per match and within the clause, not across the
         # whole text. A single search would let *"Never share your PIN. Now send
         # me your OTP."* excuse itself on the first clause — one honest sentence
         # buying cover for the attack in the next.
-        sentence_start = max(
-            cleaned.rfind(mark, 0, match.start()) for mark in (".", "!", "?", "\n")
+        clause_start = max(
+            cleaned.rfind(mark, 0, match.start()) for mark in _CLAUSE_BOUNDARIES
         )
         ends = [i for i in (
-            cleaned.find(mark, match.end()) for mark in (".", "!", "?", "\n")
+            cleaned.find(mark, match.end()) for mark in _CLAUSE_BOUNDARIES
         ) if i != -1]
-        sentence_end = min(ends) if ends else len(cleaned)
+        clause_end = min(ends) if ends else len(cleaned)
 
-        # The whole sentence, not just up to the match, because negation lands in
+        # Check the whole clause because negation lands in
         # different places in different languages. English puts it before the
         # verb ("never share your OTP"); Hindi puts it between noun and verb
         # ("पिन मत भेजें"); Gujarati puts it after ("શેર નહીં કરો" — share not do).
         # A window ending at the match silently failed the third.
         #
-        # Sentence-scoped rather than whole-text, so one honest sentence cannot
-        # buy cover for an attack in the next.
-        if _NEGATION.search(cleaned[sentence_start + 1 : sentence_end]):
+        if _NEGATION.search(cleaned[clause_start + 1 : clause_end]):
             continue
         # Reporting a request is not making one. Checked only in what *precedes*
         # the match, because the frame comes first — "the sender asks you to
@@ -301,7 +300,7 @@ def asks_for_a_credential(text: str) -> bool:
         # occur in either our prose or a plausible attack.
         # A reporting word used as a label ("Message: share your OTP") reports
         # nothing; what follows the colon is the request itself.
-        before = cleaned[sentence_start + 1 : match.start()]
+        before = cleaned[clause_start + 1 : match.start()]
         if any(not _LABEL.match(before, m.end()) for m in _REPORTS.finditer(before)):
             continue
         return True

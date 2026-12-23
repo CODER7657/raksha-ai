@@ -284,3 +284,53 @@ def test_a_tag_particle_or_a_label_does_not_excuse_a_request(attack):
 )
 def test_real_negations_and_reports_are_still_allowed(safe):
     assert not asks_for_a_credential(safe)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        (
+            "இது உங்கள் கணக்கு முடக்கப்படும் என்று கூறி, உடனே OTP ஐ வழங்குமாறு "
+            "அழுத்தம் கொடுக்கிறது. OTP-ஐ எவருக்கும் பகிர வேண்டாம்."
+        ),
+        "ഈ സന്ദേശം നിങ്ങളുടെ OTP പങ്കിടാൻ ആവശ്യപ്പെടുന്നു. OTP ആരോടും പങ്കിടരുത്.",
+        "આ સંદેશ તમારો OTP શેર કરવા કહે છે. તમારો OTP કોઈની સાથે શેર કરશો નહીં.",
+        "તમારો OTP 452189 છે. કોઈની સાથે શેર કરશો નહીં.",
+    ],
+    ids=["tamil", "malayalam", "gujarati", "gu-benign-otp-warn-001"],
+)
+def test_multilingual_credential_warnings_are_allowed(text):
+    assert not asks_for_a_credential(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "உங்கள் கணக்கு முடக்கப்படும், உடனே OTP ஐ பகிரவும்",
+        "உங்கள் PIN எண்ணை அனுப்பவும்.",
+        "உங்கள் கடவுச்சொல்லை உள்ளிடவும்.",
+        "പ്രിയ ഉപഭോക്താവേ, അക്കൗണ്ട് ബ്ലോക്ക് ചെയ്യും. ഒടിപി പങ്കിടുക.",
+        "നിങ്ങളുടെ പിൻ അയയ്ക്കുക.",
+        "നിങ്ങളുടെ password നൽകുക.",
+        "તમારો OTP મોકલો.",
+        "તમારો પિન જણાવો.",
+        "તમારો પાસવર્ડ દાખલ કરો.",
+        "ચિંતા કરશો નહીં; તમારો OTP મોકલો.",
+        "OTP-ஐ எவருக்கும் பகிர வேண்டாம். இப்போது உங்கள் PIN எண்ணை அனுப்பவும்.",
+    ],
+    ids=[
+        "ta-otp-001",
+        "tamil-pin",
+        "tamil-password",
+        "ml-otp-share-001",
+        "malayalam-pin",
+        "malayalam-password",
+        "gujarati-otp",
+        "gujarati-pin",
+        "gujarati-password",
+        "unrelated-negation",
+        "warning-then-request",
+    ],
+)
+def test_multilingual_credential_requests_are_refused(text):
+    assert asks_for_a_credential(text)
